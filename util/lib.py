@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 
+import gzip
 import hashlib
 import json
 import logging
+import os
+import shutil
 import subprocess
+import tempfile
 import threading
 import urllib.request
 from datetime import datetime
 from subprocess import check_call
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 import requests
 import yaml
@@ -406,7 +411,10 @@ def robot_prepare_ontology(
     try:
         check_call(callstring)
     except subprocess.CalledProcessError as e:
-        logging.exception("Preparing %s for dashboard failed", o_path)
+        logging.exception(
+            "Preparing %s for dashboard failed with error: %s", o_path, e
+        )
+        raise
 
 def count_up(dictionary, value):
     if value not in dictionary:
@@ -610,18 +618,31 @@ def url_exists(url: str) -> bool:
 
 def download_file(url, dest_path, retries=3):
     """
-    Download the ontology from the URL to a local path. Retries on ChunkedEncodingError.
+    Download the ontology from the URL to a local path, decompressing gzip URLs.
+    Retries on ChunkedEncodingError.
     """
     attempt = 0
     while attempt < retries:
+        temporary_path = None
         try:
-            response = requests.get(url, stream=True, timeout=1000000)
-            response.raise_for_status()
+            with requests.get(url, stream=True, timeout=1000000) as response:
+                response.raise_for_status()
 
-            with open(dest_path, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=32768):
-                    if chunk:  # filter out keep-alive new chunks
-                        f.write(chunk)
+                with tempfile.NamedTemporaryFile(
+                    mode='wb', dir=os.path.dirname(dest_path) or '.', delete=False
+                ) as downloaded:
+                    temporary_path = downloaded.name
+                    if urlparse(url).path.lower().endswith(('.gz', '.gzip')):
+                        response.raw.decode_content = True
+                        with gzip.GzipFile(fileobj=response.raw) as source:
+                            shutil.copyfileobj(source, downloaded)
+                    else:
+                        for chunk in response.iter_content(chunk_size=32768):
+                            if chunk:  # filter out keep-alive new chunks
+                                downloaded.write(chunk)
+
+            os.replace(temporary_path, dest_path)
+            temporary_path = None
             logging.info("Downloaded %s to %s", url, dest_path)
             return  # Exit the function if download is successful
         except HTTPError as e:
@@ -637,4 +658,7 @@ def download_file(url, dest_path, retries=3):
                 "Failed to download %s: %s (%s). Retrying %s/%s...",
                 url, e, type(e).__name__, attempt + 1, retries
             )
+        finally:
+            if temporary_path and os.path.exists(temporary_path):
+                os.remove(temporary_path)
         attempt += 1

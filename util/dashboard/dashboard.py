@@ -2,11 +2,13 @@
 
 import datetime
 import json
-import os
-import py4j
-import sys
-import yaml
 import logging
+import os
+import sys
+
+import py4j
+import yaml
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)))
 
 import dash_utils
@@ -28,9 +30,11 @@ import report_utils
 logging.basicConfig(level=logging.INFO)
 
 from argparse import ArgumentParser, FileType
+
+from lib import (DashboardConfig, compute_dashboard_score_alt1,
+                 compute_obo_score, create_dashboard_qc_badge,
+                 create_dashboard_score_badge, round_float)
 from py4j.java_gateway import JavaGateway
-from lib import round_float, compute_dashboard_score_alt1, compute_obo_score, DashboardConfig, \
-    create_dashboard_score_badge, create_dashboard_qc_badge
 
 
 def run():
@@ -407,10 +411,13 @@ def run():
 
     sys.exit(0)
 
-BIG_ONTS = []
-#BIG_ONTS = ['bto', 'chebi', 'dron', 'gaz', 'ncbitaxon', 'ncit', 'pr', 'uberon']
-OBO = 'http://purl.obolibrary.org/obo'
 
+# BIG_ONTS = []
+# BIG_ONTS = ['bto', 'chebi', 'dron', 'gaz', 'ncbitaxon', 'ncit', 'pr', 'uberon']
+
+# New list of big ontologies that offer a compressed file for download.
+BIG_ONTS = ['chebi', 'pr', 'ncbitaxon']
+OBO = 'http://purl.obolibrary.org/obo'
 PRINCIPLE_MAP = {
     1: 'FP01 Open',
     2: 'FP02 Common Format',
