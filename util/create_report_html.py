@@ -18,7 +18,7 @@ def main(args):
     """
     parser = argparse.ArgumentParser(description='Create a report HTML page')
     parser.add_argument('report',
-                        type=argparse.FileType('r+'),
+                        type=argparse.FileType('r'),
                         help='TSV report to convert to HTML')
     parser.add_argument('context',
                         type=argparse.FileType('r'),
@@ -35,12 +35,18 @@ def main(args):
     parser.add_argument('limitlines',
                         type=int,
                         help='Parameter to limit lines', nargs='?', default=50)
+    parser.add_argument('--output-report',
+                        type=argparse.FileType('w'),
+                        help='Where to write the TSV linked from the HTML page: '
+                             'the sampled report when the input is longer than '
+                             'limitlines, otherwise a copy of the input')
     args = parser.parse_args()
 
     context = json.load(args.context)['@context']
 
     error_count_rule = {}
     error_count_level = {}
+    report = pd.DataFrame()
     report_filtered = pd.DataFrame()
 
     try:
@@ -67,7 +73,7 @@ def main(args):
                 # Shuffle, then number the rows inside each (Level, Rule Name) group.
                 # Taking the lowest numbers first gives one row from every rule
                 # before a second row from any rule, so each rule type is shown.
-                shuffled = others.sample(frac=1)
+                shuffled = others.sample(frac=1, random_state=0)
                 order = shuffled.groupby(["Level", "Rule Name"]).cumcount()
                 sample = shuffled.loc[order.sort_values(kind="stable").index[:rest]]
 
@@ -80,19 +86,19 @@ def main(args):
                 report_filtered = pd.concat([errors, sample])
         else:
             report_filtered = report.head(args.limitlines)
+    except pd.errors.EmptyDataError:
+        logging.warning("Report %s is empty", args.report.name)
 
-        # Overwrite the TSV with the shortened version only when the original was too long
-        if len(report) > args.limitlines and args.output_report:
-            args.report.seek(0)         # go back to the start; read_csv left us at the end
-            report_filtered.to_csv(args.report, sep="\t", index=False)
-            args.report.truncate()      # drop whatever is left of the original after the new content
-
-    except pd.errors.EmptyDataError as e:
-        logging.error("Empty data error: %s", e)
-    except FileNotFoundError as e:
-        logging.error("File not found: %s", e)
-    except Exception as e:
-        logging.error("An unexpected error occurred: %s", e)
+    if args.output_report:
+        # Write the sample only when the report is too long; otherwise keep every row
+        if len(report) > args.limitlines:
+            report_filtered.to_csv(args.output_report, sep="\t", index=False)
+        elif len(report.columns) > 0:  # keep header-only reports; skip empty input
+            report.to_csv(args.output_report, sep="\t", index=False)
+        args.output_report.close()
+        download_file = args.output_report.name
+    else:
+        download_file = args.report.name
 
     # Load Jinja2 template
     template = Template(args.template.read())
@@ -102,7 +108,7 @@ def main(args):
                           maybe_get_link=maybe_get_link,
                           context=context,
                           title=args.title,
-                          file=os.path.basename(args.report.name),
+                          file=os.path.basename(download_file),
                           error_count_rule=error_count_rule,
                           error_count_level=error_count_level,
                           class_map=class_map

@@ -17,15 +17,6 @@ dashboard: dashboard/index.html dashboard/about.html dashboard/analysis.html
 clean:
 	rm -rf build dashboard dependencies
 
-# Truncate potentially huge robot reports
-# truncate_reports_for_github:
-# 	$(eval REPORTS := $(wildcard dashboard/*/robot_report.tsv))
-# 	for REP in $(REPORTS); do \
-# 		touch $$REP; \
-# 		cat $$REP | head -$(REPORT_LENGTH_LIMIT) > $$REP.tmp; \
-# 		mv $$REP.tmp $$REP; \
-# 	done
-
 # ------------------- #
 ### DIRECTORY SETUP ###
 # ------------------- #
@@ -99,16 +90,26 @@ dashboard/assets/%.svg: | dashboard/assets
 #$(FULL_FILES): | build/ontologies
 #	curl -Lk -o $@ http://purl.obolibrary.org/obo/$(notdir $@) || touch $@
 
-# dashboard.py has several dependencies, and generates four files,
-.PRECIOUS: dashboard/%/dashboard.yml dashboard/%/robot_report.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv
-dashboard/%/dashboard.yml dashboard/%/robot_report.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv: util/dashboard/dashboard.py build/ontologies/%.owl build/ontologies/%-metrics.yml | build/robot.jar
-	python3 $^ dependencies/ontologies.yml dependencies/registry_schema.json build/ro-properties.csv profile.txt dashboard-config.yml $(dir $@) $(ROBOT_JAR)
+# dashboard.py has several dependencies, and generates four files.
+# The full ROBOT report can be huge, so it is moved out of the published dashboard
+# folder into build/robot_reports/; only a sample of it is published (see below).
+.PRECIOUS: dashboard/%/dashboard.yml build/robot_reports/%.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv
+dashboard/%/dashboard.yml build/robot_reports/%.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv: util/dashboard/dashboard.py build/ontologies/%.owl build/ontologies/%-metrics.yml | build/robot.jar build/robot_reports
+	python3 $^ dependencies/ontologies.yml dependencies/registry_schema.json build/ro-properties.csv profile.txt dashboard-config.yml dashboard/$*/ $(ROBOT_JAR)
+	if [ -f dashboard/$*/robot_report.tsv ]; then \
+		mv dashboard/$*/robot_report.tsv build/robot_reports/$*.tsv; \
+	else \
+		: > build/robot_reports/$*.tsv; \
+	fi
 
-# HTML output of ROBOT report
+build/robot_reports:
+	mkdir -p $@
+
+# HTML output of ROBOT report, plus the sampled robot_report.tsv it links to
 .PRECIOUS: dashboard/%/robot_report.html
-dashboard/%/robot_report.html: util/create_report_html.py dashboard/%/robot_report.tsv dependencies/obo_context.jsonld util/templates/report.html.jinja2
+dashboard/%/robot_report.html: util/create_report_html.py build/robot_reports/%.tsv dependencies/obo_context.jsonld util/templates/report.html.jinja2
 	echo "Processing $@"
-	python3 $^ "ROBOT Report - $*" $@ $(REPORT_LENGTH_LIMIT)
+	python3 $^ "ROBOT Report - $*" $@ $(REPORT_LENGTH_LIMIT) --output-report dashboard/$*/robot_report.tsv
 
 # HTML output of IRI report
 .PRECIOUS: dashboard/%/fp3.html
@@ -156,8 +157,8 @@ dashboard/about.html: docs/about.md util/templates/about.html.jinja2
 test:
 	python ./util/dashboard_config.py rundashboard -C dashboard-config.yml
 
-tr: util/create_report_html.py dashboard/bfo/robot_report.tsv dependencies/obo_context.jsonld util/templates/report.html.jinja2
-	python3 $^ "ROBOT Report - bfo" dashboard/bfo/robot_report.html $(REPORT_LENGTH_LIMIT)
+tr: util/create_report_html.py build/robot_reports/bfo.tsv dependencies/obo_context.jsonld util/templates/report.html.jinja2
+	python3 $^ "ROBOT Report - bfo" dashboard/bfo/robot_report.html $(REPORT_LENGTH_LIMIT) --output-report dashboard/bfo/robot_report.tsv
 
 .PRECIOUS: dashboard/analysis.html
 dashboard/analysis.html: util/dashboard_analysis_html.py util/templates/analysis.html.jinja2
