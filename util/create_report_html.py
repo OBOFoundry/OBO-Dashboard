@@ -2,12 +2,15 @@
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
 
 import pandas as pd
 from jinja2 import Template
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 
 def main(args):
@@ -32,30 +35,80 @@ def main(args):
     parser.add_argument('limitlines',
                         type=int,
                         help='Parameter to limit lines', nargs='?', default=50)
+    parser.add_argument('--output-report',
+                        type=argparse.FileType('w'),
+                        help='Where to write the TSV linked from the HTML page: '
+                             'the sampled report when the input is longer than '
+                             'limitlines, otherwise a copy of the input')
     args = parser.parse_args()
 
     context = json.load(args.context)['@context']
 
     error_count_rule = {}
     error_count_level = {}
+    report = pd.DataFrame()
+    report_filtered = pd.DataFrame()
 
     try:
         report = pd.read_csv(args.report, sep="\t")
+
+        # Get sample of each level only for ROBOT report
         if "Level" in report.columns and "Rule Name" in report.columns:
             error_count_level = report["Level"].value_counts()
             error_count_rule = report["Rule Name"].value_counts()
-    except Exception:
-        print("No report")
+
+            required_columns = ["Level", "Rule Name", "Subject", "Property", "Value"]
+            missing_columns = [col for col in required_columns if col not in report.columns]
+            if missing_columns:
+                raise KeyError(f"Missing columns in report: {missing_columns}")
+
+            errors = report[report["Level"] == "ERROR"][required_columns]
+            others = report[report["Level"] != "ERROR"][required_columns]
+
+            if len(errors) >= args.limitlines:
+                report_filtered = errors.head(args.limitlines)
+            else:
+                rest = args.limitlines - len(errors)
+
+                # Shuffle, then number the rows inside each (Level, Rule Name) group.
+                # Taking the lowest numbers first gives one row from every rule
+                # before a second row from any rule, so each rule type is shown.
+                shuffled = others.sample(frac=1, random_state=0)
+                order = shuffled.groupby(["Level", "Rule Name"]).cumcount()
+                sample = shuffled.loc[order.sort_values(kind="stable").index[:rest]]
+
+                # Show WARN before INFO, grouped by rule
+                level_order = {"ERROR": 0, "WARN": 1, "INFO": 2}
+                sample = sample.sort_values(
+                    ["Level", "Rule Name"],
+                    key=lambda s: s.map(level_order) if s.name == "Level" else s,
+                )
+                report_filtered = pd.concat([errors, sample])
+        else:
+            report_filtered = report.head(args.limitlines)
+    except pd.errors.EmptyDataError:
+        logging.warning("Report %s is empty", args.report.name)
+
+    if args.output_report:
+        # Write the sample only when the report is too long; otherwise keep every row
+        if len(report) > args.limitlines:
+            report_filtered.to_csv(args.output_report, sep="\t", index=False)
+        elif len(report.columns) > 0:  # keep header-only reports; skip empty input
+            report.to_csv(args.output_report, sep="\t", index=False)
+        args.output_report.close()
+        download_file = args.output_report.name
+    else:
+        download_file = args.report.name
 
     # Load Jinja2 template
     template = Template(args.template.read())
 
     # Generate the HTML output
-    res = template.render(contents=report.head(args.limitlines),
+    res = template.render(contents=report_filtered.reset_index(drop=True),
                           maybe_get_link=maybe_get_link,
                           context=context,
                           title=args.title,
-                          file=os.path.basename(args.report.name),
+                          file=os.path.basename(download_file),
                           error_count_rule=error_count_rule,
                           error_count_level=error_count_level,
                           class_map=class_map
