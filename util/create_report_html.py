@@ -51,35 +51,41 @@ def main(args):
             error_count_level = report["Level"].value_counts()
             error_count_rule = report["Rule Name"].value_counts()
 
-            error_count_error = error_count_level.get("ERROR", 0)
-            if error_count_error < args.limitlines:
-                rest = args.limitlines - error_count_level["ERROR"]
+            required_columns = ["Level", "Rule Name", "Subject", "Property", "Value"]
+            missing_columns = [col for col in required_columns if col not in report.columns]
+            if missing_columns:
+                raise KeyError(f"Missing columns in report: {missing_columns}")
 
-                # Calculate the sample number for each level based on group size
-                def calculate_sample_size(group, rest):
-                    if group["Level"].iloc[0] == "ERROR":
-                        return group.shape[0]
+            errors = report[report["Level"] == "ERROR"][required_columns]
+            others = report[report["Level"] != "ERROR"][required_columns]
 
-                    return min(group.shape[0], rest)
-
-                required_columns = ["Level", "Rule Name", "Subject", "Property", "Value"]
-                missing_columns = [col for col in required_columns if col not in report.columns]
-                if missing_columns:
-                    raise KeyError(f"Missing columns in report: {missing_columns}")
-
-                # Get a sample of each Level type
-                report_filtered = report.groupby(by=["Level","Rule Name","Subject"])[
-                    ["Level", "Rule Name", "Subject", "Property", "Value"]
-                ].apply(
-                    lambda x: x.sample(calculate_sample_size(x, rest))
-                ).reset_index(drop=True)
+            if len(errors) >= args.limitlines:
+                report_filtered = errors.head(args.limitlines)
             else:
-                report_filtered = report.head(args.limitlines)
+                rest = args.limitlines - len(errors)
+
+                # Shuffle, then number the rows inside each (Level, Rule Name) group.
+                # Taking the lowest numbers first gives one row from every rule
+                # before a second row from any rule, so each rule type is shown.
+                shuffled = others.sample(frac=1)
+                order = shuffled.groupby(["Level", "Rule Name"]).cumcount()
+                sample = shuffled.loc[order.sort_values(kind="stable").index[:rest]]
+
+                # Show WARN before INFO, grouped by rule
+                level_order = {"ERROR": 0, "WARN": 1, "INFO": 2}
+                sample = sample.sort_values(
+                    ["Level", "Rule Name"],
+                    key=lambda s: s.map(level_order) if s.name == "Level" else s,
+                )
+                report_filtered = pd.concat([errors, sample])
         else:
             report_filtered = report.head(args.limitlines)
 
-        if len(report_filtered) > args.limitlines:
+        # Overwrite the TSV with the shortened version only when the original was too long
+        if len(report) > args.limitlines and args.output_report:
+            args.report.seek(0)         # go back to the start; read_csv left us at the end
             report_filtered.to_csv(args.report, sep="\t", index=False)
+            args.report.truncate()      # drop whatever is left of the original after the new content
 
     except pd.errors.EmptyDataError as e:
         logging.error("Empty data error: %s", e)
