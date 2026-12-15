@@ -38,7 +38,7 @@
           <tr{% if error_count_level.items() %} class={{ class_map[row['Level']]|default('table-active') }}{% endif %}>
             <td>{{ row_index }}</td>
             {%- for col in row %}
-            <td>{{ maybe_get_link(col|replace("nan", ""), context) }}</td>
+            <td>{{ maybe_get_link(col, context) }}</td>
             {%- endfor %}
           </tr>
         {% endfor -%}

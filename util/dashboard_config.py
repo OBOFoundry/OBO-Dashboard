@@ -75,8 +75,6 @@ def rundashboard(configfile, clean):
     prepare_ontologies(ontologies['ontologies'], ontology_dir, dashboard_dir, make_parameters, config)
     logging.info("Building the dashboard")
     runcmd(f"make dashboard {make_parameters} -B", config.get_dashboard_report_timeout_seconds())
-    logging.info("Postprocess files for github")
-    runcmd(f"make truncate_reports_for_github {make_parameters} -B", config.get_dashboard_report_timeout_seconds())
 
 info_usage_namespace = 'Info: Usage of namespaces in axioms'
 
@@ -456,7 +454,9 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                     else:
                         ont_results['metrics']['Info: Experimental OBO score'] = dashboard_score
                     save_yaml(ont_results, ont_results_path)
-                    runcmd(f"make  {make_parameters} {dashboard_html}", config.get_dashboard_report_timeout_seconds())
+                    # Name the sampled TSV too: make skips missing intermediate files otherwise
+                    sampled_report = os.path.join(os.path.dirname(dashboard_html), "robot_report.tsv")
+                    runcmd(f"make  {make_parameters} {dashboard_html} {sampled_report}", config.get_dashboard_report_timeout_seconds())
                     ont_results.pop('last_ontology_dashboard_run_failed', None)
 
                 except Exception:
