@@ -50,7 +50,8 @@ def main(args):
     report_filtered = pd.DataFrame()
 
     try:
-        report = pd.read_csv(args.report, sep="\t")
+        # Read every cell as literal text so values like "NA" or "null" are kept as-is
+        report = pd.read_csv(args.report, sep="\t", dtype=str, keep_default_na=False)
 
         # Get sample of each level only for ROBOT report
         if "Level" in report.columns and "Rule Name" in report.columns:

@@ -454,7 +454,9 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                     else:
                         ont_results['metrics']['Info: Experimental OBO score'] = dashboard_score
                     save_yaml(ont_results, ont_results_path)
-                    runcmd(f"make  {make_parameters} {dashboard_html}", config.get_dashboard_report_timeout_seconds())
+                    # Name the sampled TSV too: make skips missing intermediate files otherwise
+                    sampled_report = os.path.join(os.path.dirname(dashboard_html), "robot_report.tsv")
+                    runcmd(f"make  {make_parameters} {dashboard_html} {sampled_report}", config.get_dashboard_report_timeout_seconds())
                     ont_results.pop('last_ontology_dashboard_run_failed', None)
 
                 except Exception:

@@ -105,11 +105,12 @@ dashboard/%/dashboard.yml build/robot_reports/%.tsv dashboard/%/fp3.tsv dashboar
 build/robot_reports:
 	mkdir -p $@
 
-# HTML output of ROBOT report, plus the sampled robot_report.tsv it links to
-.PRECIOUS: dashboard/%/robot_report.html
-dashboard/%/robot_report.html: util/create_report_html.py build/robot_reports/%.tsv dependencies/obo_context.jsonld util/templates/report.html.jinja2
-	echo "Processing $@"
-	python3 $^ "ROBOT Report - $*" $@ $(REPORT_LENGTH_LIMIT) --output-report dashboard/$*/robot_report.tsv
+# HTML output of ROBOT report, plus the sampled robot_report.tsv it links to.
+# One recipe run makes both targets, so a missing TSV is rebuilt too.
+.PRECIOUS: dashboard/%/robot_report.html dashboard/%/robot_report.tsv
+dashboard/%/robot_report.html dashboard/%/robot_report.tsv: util/create_report_html.py build/robot_reports/%.tsv dependencies/obo_context.jsonld util/templates/report.html.jinja2
+	echo "Processing dashboard/$*/robot_report.html"
+	python3 $^ "ROBOT Report - $*" dashboard/$*/robot_report.html $(REPORT_LENGTH_LIMIT) --output-report dashboard/$*/robot_report.tsv
 
 # HTML output of IRI report
 .PRECIOUS: dashboard/%/fp3.html
@@ -125,7 +126,7 @@ dashboard/%/fp7.html: util/create_report_html.py dashboard/%/fp7.tsv dependencie
 
 # Convert dashboard YAML to HTML page
 .PRECIOUS: dashboard/%/dashboard.html
-dashboard/%/dashboard.html: util/create_ontology_html.py dashboard/%/dashboard.yml util/templates/ontology.html.jinja2 dashboard/%/robot_report.html dashboard/%/fp3.html dashboard/%/fp7.html | $(SVGS)
+dashboard/%/dashboard.html: util/create_ontology_html.py dashboard/%/dashboard.yml util/templates/ontology.html.jinja2 dashboard/%/robot_report.html dashboard/%/robot_report.tsv dashboard/%/fp3.html dashboard/%/fp7.html | $(SVGS)
 	echo "Processing $@"
 	python3 $(wordlist 1,3,$^) $@
 
