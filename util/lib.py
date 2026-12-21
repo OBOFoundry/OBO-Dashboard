@@ -229,11 +229,7 @@ class DashboardConfig:
                         ontology['base_ns'].append(f'http://purl.obolibrary.org/obo/{oid_cap}_')
                         ontology['base_ns'].append(f'http://purl.obolibrary.org/obo/{oid}#')
 
-                    if self._get_prefer_base():
-                        ourl = self.base_url_if_exists(oid)
-                    else:
-                        ourl = f"http://purl.obolibrary.org/obo/{oid}.owl"
-                    ontology['mirror_from'] = ourl
+                    ontology['mirror_from'] = self.default_download_url(oid)
                     ontologies[oid] = ontology
         if 'custom' in ont_conf:
             for o in ont_conf['custom']:
@@ -247,10 +243,7 @@ class DashboardConfig:
                 if 'mirror_from' in o:
                     ourl = o['mirror_from']
                 else:
-                    if self._get_prefer_base():
-                        ourl = self.base_url_if_exists(oid)
-                    else:
-                        ourl = f"http://purl.obolibrary.org/obo/{oid}.owl"
+                    ourl = self.default_download_url(oid)
                 ontology['mirror_from'] = ourl
                 if 'base_ns' not in o:
                     ontology['base_ns'] = []
@@ -274,25 +267,30 @@ class DashboardConfig:
                     break
         return {'ontologies': ontologies}
 
-    def base_url_if_exists(self, oid):
-        ourl = f"http://purl.obolibrary.org/obo/{oid}/{oid}-base.owl"
-        try:
-            ret = requests.head(ourl, allow_redirects=True)
-            if ret.status_code != 200:
-                ourl = f"http://purl.obolibrary.org/obo/{oid}.owl"
-            else:
-                i = 0
-                for line in urllib.request.urlopen(ourl):
-                    i = i + 1
-                    if i > 3:
-                        break
-                    l = line.decode('utf-8')
-                    if "ListBucketResult" in l:
-                        ourl = f"http://purl.obolibrary.org/obo/{oid}.owl"
+    def default_download_url(self, oid: str) -> str:
+        """Where to download an ontology that has no `mirror_from`.
 
+        In order: the base file (if `prefer_base`), the gzipped release for
+        ontologies in the `sampling` list (OBO publishes e.g. chebi.owl.gz at a
+        tenth of the size; download_file unzips it), then the plain release.
+        """
+        base_url = self.base_url_if_exists(oid) if self._get_prefer_base() else None
+        if base_url:
+            return base_url
+        url = f"{obo_purl}{oid}.owl"
+        return gzipped_if_available(url) if self.should_sample_ontology(oid) else url
+
+    def base_url_if_exists(self, oid) -> Optional[str]:
+        """The ontology's base file URL, or None if it has no (valid) base file."""
+        ourl = f"{obo_purl}{oid}/{oid}-base.owl"
+        if not url_exists(ourl):
+            return None
+        try:
+            with urllib.request.urlopen(ourl, timeout=60) as response:
+                head = b"".join(line for _, line in zip(range(3), response))
+            return None if b"ListBucketResult" in head else ourl
         except Exception:
-            ourl = f"http://purl.obolibrary.org/obo/{oid}.owl"
-        return ourl
+            return None
 
     def get_profile(self):
         profile_lines = []
@@ -631,7 +629,8 @@ def url_exists(url: str) -> bool:
     # inspired by https://stackoverflow.com/a/69016995/802504 
     # more updated solution
     try:
-        with requests.head(url, allow_redirects=True, headers={"User-Agent": "OBO Dashboard"}) as res:
+        with requests.head(url, allow_redirects=True, headers={"User-Agent": "OBO Dashboard"},
+                           timeout=60) as res:
             return (res.status_code == 200)
     except Exception as e:
         # Any errors with connection will be considered
