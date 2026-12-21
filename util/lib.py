@@ -639,38 +639,48 @@ def url_exists(url: str) -> bool:
     return False
 
 
+def _is_gzip(path: str) -> bool:
+    with open(path, 'rb') as f:
+        return f.read(2) == b'\x1f\x8b'
+
+
 def download_file(url, dest_path, retries=3):
     """
-    Download the ontology from the URL to a local path, decompressing gzip URLs.
-    Retries on ChunkedEncodingError.
+    Download the ontology from the URL to a local path, decompressing it if it
+    is gzipped (e.g. a .gz release). Retries on connection errors; raises if the
+    server returns an error status or every attempt fails, and then leaves any
+    earlier file at dest_path untouched.
     """
+    dest_dir = os.path.dirname(dest_path) or '.'
     attempt = 0
     while attempt < retries:
-        temporary_path = None
+        temporary_paths = []
         try:
             with requests.get(url, stream=True, timeout=1000000) as response:
                 response.raise_for_status()
 
-                with tempfile.NamedTemporaryFile(
-                    mode='wb', dir=os.path.dirname(dest_path) or '.', delete=False
-                ) as downloaded:
-                    temporary_path = downloaded.name
-                    if urlparse(url).path.lower().endswith(('.gz', '.gzip')):
-                        response.raw.decode_content = True
-                        with gzip.GzipFile(fileobj=response.raw) as source:
-                            shutil.copyfileobj(source, downloaded)
-                    else:
-                        for chunk in response.iter_content(chunk_size=32768):
-                            if chunk:  # filter out keep-alive new chunks
-                                downloaded.write(chunk)
+                with tempfile.NamedTemporaryFile(mode='wb', dir=dest_dir, delete=False) as downloaded:
+                    temporary_paths.append(downloaded.name)
+                    # iter_content undoes any HTTP Content-Encoding and raises
+                    # requests' exceptions on a dropped connection, so a gzipped
+                    # file is checked for (and retried) like any other.
+                    for chunk in response.iter_content(chunk_size=32768):
+                        if chunk:  # filter out keep-alive new chunks
+                            downloaded.write(chunk)
 
-            os.replace(temporary_path, dest_path)
-            temporary_path = None
+            result_path = temporary_paths[-1]
+            if _is_gzip(result_path):
+                with gzip.open(result_path) as source, \
+                        tempfile.NamedTemporaryFile(mode='wb', dir=dest_dir, delete=False) as unzipped:
+                    temporary_paths.append(unzipped.name)
+                    shutil.copyfileobj(source, unzipped)
+                result_path = temporary_paths[-1]
+
+            os.replace(result_path, dest_path)
             logging.info("Downloaded %s to %s", url, dest_path)
-            return  # Exit the function if download is successful
-        except HTTPError as e:
-            logging.exception("Failed to download %s: %s", url, e)
-            return False
+            return
+        except HTTPError:
+            raise  # e.g. 404: retrying won't help
         except ChunkedEncodingError as e:
             logging.warning(
                 "ChunkedEncodingError encountered: %s. Retrying %s/%s...",
@@ -682,9 +692,11 @@ def download_file(url, dest_path, retries=3):
                 url, e, type(e).__name__, attempt + 1, retries
             )
         finally:
-            if temporary_path and os.path.exists(temporary_path):
-                os.remove(temporary_path)
+            for path in temporary_paths:
+                if os.path.exists(path):
+                    os.remove(path)
         attempt += 1
+    raise RuntimeError(f"Failed to download {url} after {retries} attempts")
 
 
 # --------------------------------------------------------------------------- #
@@ -740,8 +752,8 @@ def fetch_release_entities(version_iri: str, out_path: str, timeout: int = 3600)
     download_path = out_path + ".download"
     try:
         url = gzipped_if_available(version_iri)
-        if download_file(url, download_path) is False or not os.path.isfile(download_path) \
-                or is_bucket_listing(download_path):
+        download_file(url, download_path)
+        if is_bucket_listing(download_path):
             logging.warning("Could not download previous release %s", url)
             return
         subprocess.run([HORNED_SAMPLE_BIN, "entities", download_path, out_path],
