@@ -132,38 +132,54 @@ fn write_ontology(
     Ok(())
 }
 
-/// The version IRI and the classes and named individuals (the units we
-/// sample), in one pass.
-fn scan(ont: &SetOntology<RcStr>) -> (Option<String>, FxHashSet<Iri>) {
-    let mut version = None;
-    let mut all = FxHashSet::default();
+/// What one pass over the ontology finds.
+struct Scan {
+    version: Option<String>,
+    /// Classes and named individuals: the units we sample.
+    all: FxHashSet<Iri>,
+    /// Declared properties, whose annotations are always kept, even when the
+    /// IRI also names a class or individual (punning).
+    properties: FxHashSet<Iri>,
+}
+
+fn scan(ont: &SetOntology<RcStr>) -> Scan {
+    let mut s = Scan { version: None, all: FxHashSet::default(), properties: FxHashSet::default() };
     for ac in ont.iter() {
         match &ac.component {
-            Component::OntologyID(OntologyID { viri: Some(v), .. }) => version = Some(v.to_string()),
+            Component::OntologyID(OntologyID { viri: Some(v), .. }) => s.version = Some(v.to_string()),
             Component::DeclareClass(DeclareClass(Class(i)))
             | Component::DeclareNamedIndividual(DeclareNamedIndividual(NamedIndividual(i))) => {
-                all.insert(i.clone());
+                s.all.insert(i.clone());
+            }
+            Component::DeclareObjectProperty(DeclareObjectProperty(ObjectProperty(i)))
+            | Component::DeclareDataProperty(DeclareDataProperty(DataProperty(i)))
+            | Component::DeclareAnnotationProperty(DeclareAnnotationProperty(AnnotationProperty(i))) => {
+                s.properties.insert(i.clone());
             }
             _ => {}
         }
     }
-    (version, all)
+    s
 }
 
 // ---------------------------------------------------------------------------
 // Entity lists
 // ---------------------------------------------------------------------------
 
+/// Written to a temporary file and renamed into place, so an interrupted
+/// write never leaves a partial list that would pass for a complete one.
 fn write_entities(path: &str, version: Option<&str>, ents: &FxHashSet<Iri>) -> Result<(), Error> {
     let mut sorted: Vec<&str> = ents.iter().map(|i| i.as_ref()).collect();
     sorted.sort_unstable();
-    let mut w = BufWriter::new(File::create(path)?);
+    let tmp = format!("{path}.tmp");
+    let mut w = BufWriter::new(File::create(&tmp)?);
     writeln!(w, "{ENTITIES_HEADER}")?;
     writeln!(w, "{VERSION_PREFIX}{}", version.unwrap_or(""))?;
     for e in sorted {
         writeln!(w, "{e}")?;
     }
-    w.flush()?;
+    w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -293,6 +309,29 @@ fn for_each_owner<'a>(c: &'a Component<RcStr>, mut f: impl FnMut(&'a Iri)) {
     }
 }
 
+/// Whether an axiom goes into the sample on its own account: it belongs to a
+/// sampled entity, belongs to no class or individual, or annotates a property.
+fn keep_axiom(
+    c: &Component<RcStr>,
+    all: &FxHashSet<Iri>,
+    properties: &FxHashSet<Iri>,
+    sampled: &FxHashSet<Iri>,
+) -> bool {
+    if let Component::AnnotationAssertion(AnnotationAssertion { subject: AnnotationSubject::IRI(i), .. }) = c {
+        if properties.contains(i) {
+            return true;
+        }
+    }
+    let (mut owned, mut picked) = (false, false);
+    for_each_owner(c, |o| {
+        if all.contains(o) {
+            owned = true;
+            picked |= sampled.contains(o);
+        }
+    });
+    !owned || picked
+}
+
 /// Collects the classes and named individuals an axiom mentions.
 #[derive(Default)]
 struct Signature(FxHashSet<Iri>);
@@ -341,7 +380,7 @@ struct Args {
 fn sample(a: Args) -> Result<(), Error> {
     let Loaded { ont, format: input_format, prefixes } = read_ontology(&a.input)?;
     let format = a.format.unwrap_or(input_format);
-    let (version, all) = scan(&ont);
+    let Scan { version, all, properties } = scan(&ont);
 
     let (baseline_path, baseline_source) = match &a.state {
         Some(prefix) => choose_baseline(prefix, version.as_deref())?,
@@ -372,14 +411,7 @@ fn sample(a: Args) -> Result<(), Error> {
     let mut walk = Walk::new(Signature::default());
     let mut parents: FxHashMap<&Iri, Vec<ParentAxiom>> = FxHashMap::default();
     for ac in ont.iter() {
-        let (mut owned, mut picked) = (false, false);
-        for_each_owner(&ac.component, |o| {
-            if all.contains(o) {
-                owned = true;
-                picked |= sampled.contains(o);
-            }
-        });
-        if !owned || picked {
+        if keep_axiom(&ac.component, &all, &properties, &sampled) {
             walk.annotated_component(ac);
             keep(&mut out, ac);
         }
@@ -429,7 +461,7 @@ fn sample(a: Args) -> Result<(), Error> {
         write_entities(&format!("{prefix}-entities.txt"), version.as_deref(), &all)?;
     }
     let (entities, sampled_count, stub_count) = (all.len(), sampled.len(), stubs.len());
-    drop((ont, all, sampled, stubs));
+    drop((ont, all, properties, sampled, stubs));
     write_ontology(&a.output, &out, format, prefixes.as_ref())?;
 
     println!(
@@ -481,7 +513,7 @@ fn json_object(fields: &[(&str, Json)]) -> String {
 }
 
 fn entities_cmd(input: &str, output: &str) -> Result<(), Error> {
-    let (version, all) = scan(&read_ontology(input)?.ont);
+    let Scan { version, all, .. } = scan(&read_ontology(input)?.ont);
     write_entities(output, version.as_deref(), &all)?;
     println!(
         "{}",
@@ -605,6 +637,46 @@ mod tests {
         assert!(choose_baseline(&prefix, Some("v2")).unwrap().0.is_some());
         // No version IRI: no baseline.
         assert_eq!(choose_baseline(&prefix, None).unwrap().0, None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn punned_property_annotations_kept() {
+        // http://x/p is both a class (not sampled) and an object property.
+        let b = Build::new_rc();
+        let p = b.iri("http://x/p");
+        let all: FxHashSet<Iri> = [p.clone()].into_iter().collect();
+        let properties = all.clone();
+        let none = FxHashSet::default();
+        let label = Component::from(AnnotationAssertion {
+            subject: AnnotationSubject::IRI(p.clone()),
+            ann: Annotation {
+                ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#label"),
+                av: AnnotationValue::Literal(Literal::Simple { literal: "p".into() }),
+                ann: Default::default(),
+            },
+        });
+        assert!(keep_axiom(&label, &all, &properties, &none));
+        // Its class axioms still follow the class's sampling.
+        let sub = Component::from(SubClassOf {
+            sub: ClassExpression::Class(b.class("http://x/p")),
+            sup: ClassExpression::Class(b.class("http://x/q")),
+        });
+        assert!(!keep_axiom(&sub, &all, &properties, &none));
+        assert!(keep_axiom(&sub, &all, &properties, &all));
+    }
+
+    #[test]
+    fn entity_list_write_leaves_no_temporary() {
+        let dir = std::env::temp_dir().join(format!("horned-sample-write-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("x-entities.txt").to_string_lossy().to_string();
+        let b = Build::new_rc();
+        let ents: FxHashSet<Iri> = [b.iri("http://x/A")].into_iter().collect();
+        write_entities(&path, Some("v1"), &ents).unwrap();
+        assert_eq!(list_version(&path), Some(Some("v1".into())));
+        assert!(read_entities(&path).unwrap().contains("http://x/A"));
+        assert!(!std::path::Path::new(&format!("{path}.tmp")).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
