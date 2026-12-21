@@ -257,9 +257,13 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
 
 
         # If the files was previously processed, but there was a failure, we get rid of the error message
-        # to try again. I cant think of a way that could happen, just playing it safe.
+        # to try again. A failure while preparing the base file leaves an outdated one in place (from an
+        # earlier release, or made with other sampling settings), so prepare it again even if the
+        # ontology file is unchanged.
         if ont_results.get('sha256_hash'):
-            ont_results.pop('failure', None)
+            if ont_results.pop('failure', None) in ('not_an_ontology', 'failed_robot_base'):
+                logging.info(f"Preparing {o} failed last run, so preparing it again.")
+                ont_results['changed'] = True
         else:
             logging.exception(f'No hashcode for {ont_path}, aborting.')
             ont_results['failure'] = 'no_sha256_hash'
@@ -277,7 +281,8 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
             logging.info(f"Sampling settings for {o} differ from its last sample.")
             ont_results['changed'] = True
 
-        # Only if the downloaded file or the sampling settings changed, run the rest of the code.
+        # Only if the downloaded file or the sampling settings changed, or preparing it failed last run,
+        # run the rest of the code.
         if ont_results['changed'] == True or not os.path.isfile(ont_metrics_path) or not os.path.isfile(ont_base_path):
 
             logging.info(f"Verifyig downloaded file...")
