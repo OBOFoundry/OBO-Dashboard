@@ -257,8 +257,20 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
         ont_results['base_generated'] = make_base
         ont_results['mirror_from'] = ourl
 
-        # Only if the downloaded file changed, run the rest of the code.
-        if ont_results['changed'] == True or not os.path.isfile(ont_metrics_path) or not os.path.isfile(ont_base_path):
+        # Sampling settings the base file should have been made with (None: not
+        # sampled). If they differ from what the last run used, redo the base.
+        sampling_settings = {
+            'rate_per_mille': config.get_sampling_rate_per_mille(),
+            'max_new': config.get_sampling_max_new(),
+        } if config.should_sample_ontology(o) else None
+        last_sample = ont_results.get('sampled')
+        if sampling_settings and last_sample:
+            sampling_changed = any(last_sample.get(k) != v for k, v in sampling_settings.items())
+        else:
+            sampling_changed = bool(sampling_settings) != bool(last_sample)
+
+        # Only if the downloaded file or the sampling settings changed, run the rest of the code.
+        if ont_results['changed'] == True or sampling_changed or not os.path.isfile(ont_metrics_path) or not os.path.isfile(ont_base_path):
 
             logging.info(f"Verifyig downloaded file...")
 
@@ -280,11 +292,12 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
 
             # Very large ontologies: run ROBOT on a deterministic sample instead.
             prepare_input = ont_path
+            sampled = None
             ont_results.pop('sampled', None)
             if config.should_sample_ontology(o):
                 sample_path = os.path.join(ontology_dir, f"{o}-sample.owl")
                 try:
-                    ont_results['sampled'] = horned_sample_ontology(
+                    sampled = horned_sample_ontology(
                         o, ont_path, sample_path, ontology_dir,
                         config.get_sampling_rate_per_mille(), config.get_sampling_max_new(),
                         previous_version=ont_results.get('version'))
@@ -303,6 +316,9 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                 create_dashboard_qc_badge("red", "Failed to compute base", ont_dashboard_dir)
                 create_dashboard_score_badge("lightgrey", "NA", ont_dashboard_dir)
                 continue
+            # Recorded only once the base file made from the sample is in place.
+            if sampled:
+                ont_results['sampled'] = sampled
 
 
 
