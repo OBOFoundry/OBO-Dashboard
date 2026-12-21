@@ -98,26 +98,6 @@ dashboard/assets/%.svg: | dashboard/assets
 ### DASHBOARD FILES ###
 # ------------------- #
 
-# Large ontologies
-# BIG_ONTS := bto chebi dron gaz ncbitaxon ncit pr uberon
-
-# All remaining ontologies
-# SMALL_ONTS := $(filter-out $(BIG_ONTS), $(ONTS))
-
-# Regular size ontologies for which we can build base files
-# BASE_FILES := $(foreach O, $(SMALL_ONTS), build/ontologies/$(O).owl)
-#.PRECIOUS: $(BASE_FILES)
-#$(BASE_FILES): util/get_base_ns.py dependencies/obo_context.jsonld | build/ontologies build/robot.jar
-#	$(eval BASE_NS := $(shell python3 $^ $(basename $(notdir $@))))
-#	$(ROBOT) merge --input-iri http://purl.obolibrary.org/obo/$(notdir $@) \
-#	 remove --base-iri $(BASE_NS) --axioms external -p false --output $@ || touch $@
-
-# Large ontologies that we cannot load into memory to build base file
-#FULL_FILES := $(foreach O, $(filter-out $(SMALL_ONTS), $(ONTS)), build/ontologies/$(O).owl)
-#.PRECIOUS: $(FULL_FILES)
-#$(FULL_FILES): | build/ontologies
-#	curl -Lk -o $@ http://purl.obolibrary.org/obo/$(notdir $@) || touch $@
-
 # dashboard.py has several dependencies, and generates four files,
 .PRECIOUS: dashboard/%/dashboard.yml dashboard/%/robot_report.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv
 dashboard/%/dashboard.yml dashboard/%/robot_report.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv: util/dashboard/dashboard.py build/ontologies/%.owl build/ontologies/%-metrics.yml | build/robot.jar

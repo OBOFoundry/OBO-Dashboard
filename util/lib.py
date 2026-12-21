@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -325,6 +326,29 @@ class DashboardConfig:
             return self.config.get("prefer_base")
         else:
             return False
+
+    def _get_sampling(self) -> dict:
+        return self.config.get("sampling") or {}
+
+    def get_sampled_ontologies(self) -> List[str]:
+        """Ontologies too large to check whole: ROBOT runs on a sample of them.
+
+        This is the only list of "big" ontologies. If sampling one fails,
+        dashboard.py falls back to its big mode for it, which avoids loading
+        the whole file.
+        """
+        return list(self._get_sampling().get("ontologies") or [])
+
+    def should_sample_ontology(self, oid: str) -> bool:
+        return oid in (self._get_sampling().get("ontologies") or [])
+
+    def get_sampling_rate_per_mille(self) -> int:
+        return int(self._get_sampling().get("rate_per_mille", 100))
+
+    def get_sampling_max_new(self) -> int:
+        """Most classes/individuals new since the previous release to include in
+        full; past that, this many are picked by IRI hash."""
+        return int(self._get_sampling().get("max_new", 10000))
 
 
 def is_number(s):
@@ -662,3 +686,109 @@ def download_file(url, dest_path, retries=3):
             if temporary_path and os.path.exists(temporary_path):
                 os.remove(temporary_path)
         attempt += 1
+
+
+# --------------------------------------------------------------------------- #
+# Sampling very large ontologies with horned-sample (util/horned-sample)      #
+# --------------------------------------------------------------------------- #
+
+HORNED_SAMPLE_BIN = os.path.join("build", "horned-sample")
+
+# The version IRI in each syntax the dashboard downloads. Only the start of the
+# file is searched: the ontology header always comes first. Used only to decide
+# whether downloading the previous release is worth it; the sampler compares
+# versions itself, from the parsed ontology.
+_VERSION_IRI_PATTERNS = [
+    re.compile(r'versionIRI\s+[\w-]*:?resource\s*=\s*"([^"]+)"'),   # RDF/XML
+    re.compile(r'<Ontology\b[^>]*\bversionIRI\s*=\s*"([^"]+)"'),     # OWL/XML
+    re.compile(r'Ontology\(\s*<[^>]+>\s*<([^>]+)>'),                  # functional
+    re.compile(r'versionIRI>?\s+<([^>]+)>'),                          # Turtle/N-Triples
+]
+
+
+def get_version_iri_from_header(path: str, max_bytes: int = 256_000) -> Optional[str]:
+    """Read the ontology's version IRI from the start of the file, or None."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            head = f.read(max_bytes)
+    except OSError:
+        return None
+    for pattern in _VERSION_IRI_PATTERNS:
+        match = pattern.search(head)
+        if match:
+            return match.group(1).strip()
+    return None
+
+
+def is_bucket_listing(path: str) -> bool:
+    """True if a downloaded file is a storage bucket listing (a misconfigured
+    PURL) rather than an ontology."""
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        return "ListBucketResult" in f.read(10000)
+
+
+def gzipped_if_available(url: str) -> str:
+    """`url` + ".gz" when that exists (download_file unzips it), else `url`."""
+    return url + ".gz" if url_exists(url + ".gz") else url
+
+
+def fetch_release_entities(version_iri: str, out_path: str, timeout: int = 3600) -> None:
+    """Download the release at `version_iri` and write its entity list.
+
+    OBO version IRIs usually resolve to an archived copy of that release. If
+    this one does not, sampling goes on without a baseline.
+    """
+    download_path = out_path + ".download"
+    try:
+        url = gzipped_if_available(version_iri)
+        if download_file(url, download_path) is False or not os.path.isfile(download_path) \
+                or is_bucket_listing(download_path):
+            logging.warning("Could not download previous release %s", url)
+            return
+        subprocess.run([HORNED_SAMPLE_BIN, "entities", download_path, out_path],
+                       check=True, timeout=timeout, capture_output=True, text=True)
+    except Exception:
+        logging.exception("Could not build an entity list from previous release %s", version_iri)
+    finally:
+        if os.path.exists(download_path):
+            os.remove(download_path)
+
+
+def horned_sample_ontology(oid: str, raw_path: str, sample_path: str, state_dir: str,
+                           rate_per_mille: int, max_new: int,
+                           previous_version: Optional[str] = None, timeout: int = 3600) -> dict:
+    """Write a deterministic sample of `raw_path` to `sample_path`, in the same format.
+
+    About `rate_per_mille`/1000 of the classes and individuals are kept, chosen
+    by a hash of their IRI so the same ones are picked on every run, plus the
+    ones new since the previous release (up to `max_new`). The sampler keeps
+    `{oid}-entities.txt` and `{oid}-entities-baseline.txt` in `state_dir` and
+    decides from the parsed version IRI which one describes the previous
+    release (see util/horned-sample/README.md).
+
+    When neither list exists (e.g. a fresh CI runner), the previous release is
+    downloaded from `previous_version` (the version IRI the dashboard recorded
+    last time) to rebuild the baseline.
+
+    Returns the sampler's JSON summary.
+    """
+    state = os.path.join(state_dir, oid)
+    baseline_list = f"{state}-entities-baseline.txt"
+    if previous_version and previous_version.startswith(("http://", "https://")) \
+            and not os.path.exists(f"{state}-entities.txt") and not os.path.exists(baseline_list):
+        current_version = get_version_iri_from_header(raw_path)
+        if current_version and current_version != previous_version:
+            fetch_release_entities(previous_version, baseline_list, timeout)
+
+    cmd = [HORNED_SAMPLE_BIN, "sample", raw_path, sample_path, "--rate", str(rate_per_mille),
+           "--max-new", str(max_new), "--state", state]
+    logging.info("Sampling %s: %s", oid, " ".join(cmd))
+    result = subprocess.run(cmd, timeout=timeout, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"horned-sample failed on {raw_path}: {result.stderr.strip()}")
+    if result.stderr:
+        logging.warning("horned-sample: %s", result.stderr.strip())
+
+    summary = json.loads(result.stdout.strip().splitlines()[-1])
+    logging.info("Sampled %s: %s", oid, summary)
+    return summary

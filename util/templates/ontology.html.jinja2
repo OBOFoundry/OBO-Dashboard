@@ -10,6 +10,24 @@
                 <h1>Dashboard Report - <a href="http://obofoundry.org/ontology/{{ o.namespace }}.html">{{ o.namespace }}</a></h1>
                 <p class="lead"><b>Version</b>: {{ o.version }}</p>
                 <p class="lead" style="margin-top:-15px;"><b>Date run</b>: {{ o.date }}</p>
+                {% if o.sampled %}
+                <div class="alert alert-info">
+                    <b>Sampled.</b> This ontology is too large to check whole, so the checks ran on
+                    {{ '{:,}'.format(o.sampled.sampled) }} of its {{ '{:,}'.format(o.sampled.entities) }} classes and individuals:
+                    {{ '%g' | format(o.sampled.rate_per_mille / 10) }}% chosen by IRI
+                    {%- set included = o.sampled.new_included | default(o.sampled.new) %}
+                    {%- if not o.sampled.baseline_used %}. New classes since the previous release could not be
+                    identified ({{ (o.sampled.baseline_source or 'no earlier release to compare with') | replace('none: ', '') }}).
+                    {%- elif not o.sampled.new %}. No classes or individuals are new since the previous release.
+                    {%- elif included < o.sampled.new %}, plus {{ '{:,}'.format(included) }} of the
+                    {{ '{:,}'.format(o.sampled.new) }} classes and individuals new since the previous release
+                    (the most included, chosen by IRI).
+                    {%- else %}, plus {{ '{:,}'.format(o.sampled.new) }}
+                    {{ 'class or individual' if o.sampled.new == 1 else 'classes and individuals' }} new since the previous release.
+                    {%- endif %}
+                    Metrics and report counts describe the sample, not the whole ontology.
+                </div>
+                {% endif %}
                 <p class="lead" style="margin-top:-15px;"><a href="dashboard.yml">View dashboard results as YAML</a></p>
                 <p class="lead" style="margin-top:-15px;"><a href="../index.html">Go back to Overview</a></p>
                 <h3>Error Breakdown</h3>

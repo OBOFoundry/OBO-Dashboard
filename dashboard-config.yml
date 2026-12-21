@@ -106,6 +106,13 @@ redownload_after_hours: 10
 force_regenerate_dashboard_after_hours: 0
 skip_existing: False
 dashboard_report_timeout_seconds: 100
+# Ontologies too large to check whole: ROBOT runs on a deterministic sample of
+# them (see util/horned-sample/README.md). Has no effect on ontologies that are
+# not being run.
+sampling:
+  rate_per_mille: 100      # keep ~10% of classes/individuals, plus new ones (see max_new)
+  ontologies: [chebi, pr, ncbitaxon, ncit]
+  max_new: 10000           # new classes since the previous release included in full; past that, this many
 environment:
   ROBOT_JAR: build/robot.jar
   ROBOT: robot

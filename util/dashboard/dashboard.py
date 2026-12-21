@@ -106,15 +106,18 @@ def run():
         # IOHelper for working with ontologies
         io_helper = robot_gateway.IOHelper()
 
-        # Handle ontology file
-        big = namespace in BIG_ONTS
-
         # Load dashboard data if exists
         dashboard_yml = os.path.join(ontology_dir, "dashboard.yml")
         data_yml = dict()
         if os.path.isfile(dashboard_yml):
             with open(dashboard_yml, 'r') as f:
                 data_yml = yaml.load(f, Loader=yaml.SafeLoader)
+
+        # Ontologies listed under `sampling` in the config are too large to load
+        # whole. Normally ROBOT ran on a sample of them ('sampled' is set) and the
+        # file here is small. If sampling failed, use big mode, which does not
+        # load the file.
+        big = config.should_sample_ontology(namespace) and not data_yml.get('sampled')
 
         if 'changed' not in data_yml or 'results' not in data_yml or data_yml['changed'] == True:
             print("Analysis has to be updated, running.")
@@ -412,11 +415,6 @@ def run():
     sys.exit(0)
 
 
-# BIG_ONTS = []
-# BIG_ONTS = ['bto', 'chebi', 'dron', 'gaz', 'ncbitaxon', 'ncit', 'pr', 'uberon']
-
-# New list of big ontologies that offer a compressed file for download.
-BIG_ONTS = ['chebi', 'pr', 'ncbitaxon']
 OBO = 'http://purl.obolibrary.org/obo'
 PRINCIPLE_MAP = {
     1: 'FP01 Open',
