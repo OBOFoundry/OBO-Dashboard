@@ -189,7 +189,7 @@ def get_big_version_iri(file):
         for line in f:
             # if we get to rdf:about the ontology
             # we have passed the prefixes
-            if 'Ontology' and 'about' in line:
+            if 'Ontology' in line and 'about' in line:
                 if not owl:
                     # no OWL prefix = we cannot parse
                     return format_msg('INFO', ['unable to parse ontology'])
