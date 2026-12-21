@@ -123,6 +123,19 @@ def compute_external_impact(number_uses):
 
 
 
+def sampling_settings_changed(config, oid, ont_results) -> bool:
+    """Whether the ontology's sampling settings differ from those its last
+    sample was made with, including being added to or removed from the
+    sampling list. Also true when the last attempt to sample it failed."""
+    last_sample = ont_results.get('sampled')
+    if not config.should_sample_ontology(oid):
+        return bool(last_sample)
+    if not last_sample:
+        return True
+    return (last_sample.get('rate_per_mille') != config.get_sampling_rate_per_mille()
+            or last_sample.get('max_new') != config.get_sampling_max_new())
+
+
 def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters, config):
     ontologies_results = {}
 
@@ -153,7 +166,8 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                 create_dashboard_score_badge("lightgrey", "NA", ont_dashboard_dir)
                 continue
 
-            if not ont_results.get("changed") and config.is_skip_existing():
+            if not ont_results.get("changed") and config.is_skip_existing() \
+                    and not sampling_settings_changed(config, o, ont_results):
                 ontologies_results[o] = ont_results
                 logging.warning(
                     f"Config is set to skipping, and {ont_results_path} exists, so dashboard HTML generation is entirely skipped for {o}")
@@ -257,20 +271,14 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
         ont_results['base_generated'] = make_base
         ont_results['mirror_from'] = ourl
 
-        # Sampling settings the base file should have been made with (None: not
-        # sampled). If they differ from what the last run used, redo the base.
-        sampling_settings = {
-            'rate_per_mille': config.get_sampling_rate_per_mille(),
-            'max_new': config.get_sampling_max_new(),
-        } if config.should_sample_ontology(o) else None
-        last_sample = ont_results.get('sampled')
-        if sampling_settings and last_sample:
-            sampling_changed = any(last_sample.get(k) != v for k, v in sampling_settings.items())
-        else:
-            sampling_changed = bool(sampling_settings) != bool(last_sample)
+        # New sampling settings change the base file, the results and the page
+        # as much as a new release does.
+        if sampling_settings_changed(config, o, ont_results):
+            logging.info(f"Sampling settings for {o} differ from its last sample.")
+            ont_results['changed'] = True
 
         # Only if the downloaded file or the sampling settings changed, run the rest of the code.
-        if ont_results['changed'] == True or sampling_changed or not os.path.isfile(ont_metrics_path) or not os.path.isfile(ont_base_path):
+        if ont_results['changed'] == True or not os.path.isfile(ont_metrics_path) or not os.path.isfile(ont_base_path):
 
             logging.info(f"Verifyig downloaded file...")
 
