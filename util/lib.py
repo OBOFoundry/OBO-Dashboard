@@ -328,16 +328,14 @@ class DashboardConfig:
     def _get_sampling(self) -> dict:
         return self.config.get("sampling") or {}
 
-    def get_sampled_ontologies(self) -> List[str]:
-        """Ontologies too large to check whole: ROBOT runs on a sample of them.
-
-        This is the only list of "big" ontologies. If sampling one fails,
-        dashboard.py falls back to its big mode for it, which avoids loading
-        the whole file.
-        """
-        return list(self._get_sampling().get("ontologies") or [])
-
     def should_sample_ontology(self, oid: str) -> bool:
+        """Whether the ontology is too large to check whole, so ROBOT runs on a
+        sample of it.
+
+        `sampling.ontologies` is the only list of "big" ontologies. If sampling
+        one fails, dashboard.py falls back to its big mode for it, which avoids
+        loading the whole file.
+        """
         return oid in (self._get_sampling().get("ontologies") or [])
 
     def get_sampling_rate_per_mille(self) -> int:
@@ -703,7 +701,10 @@ def download_file(url, dest_path, retries=3):
 # Sampling very large ontologies with horned-sample (util/horned-sample)      #
 # --------------------------------------------------------------------------- #
 
-HORNED_SAMPLE_BIN = os.path.join("build", "horned-sample")
+# The Docker image installs the sampler on PATH, where `make clean` can't
+# remove it. Elsewhere it is built into build/ by `make build/horned-sample`.
+HORNED_SAMPLE_BUILT = os.path.join("build", "horned-sample")
+HORNED_SAMPLE_BIN = shutil.which("horned-sample") or HORNED_SAMPLE_BUILT
 
 # The version IRI in each syntax the dashboard downloads. Only the start of the
 # file is searched: the ontology header always comes first. Used only to decide

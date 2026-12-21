@@ -7,7 +7,7 @@ import click
 import yaml
 from lib import (DashboardConfig, compute_percentage_reused_entities,
                  create_dashboard_qc_badge, create_dashboard_score_badge,
-                 HORNED_SAMPLE_BIN, download_file, get_base_prefixes, get_hours_since,
+                 HORNED_SAMPLE_BIN, HORNED_SAMPLE_BUILT, download_file, get_base_prefixes, get_hours_since,
                  horned_sample_ontology, load_yaml, robot_prepare_ontology,
                  round_float, runcmd, save_yaml, sha256sum)
 
@@ -72,10 +72,11 @@ def rundashboard(configfile, clean):
     if not os.path.isdir(dashboard_dir):
         os.mkdir(dashboard_dir)
 
-    if config.get_sampled_ontologies():
+    if HORNED_SAMPLE_BIN == HORNED_SAMPLE_BUILT and \
+            any(config.should_sample_ontology(o) for o in ontologies['ontologies']):
         # Build the sampler once, up front, and fail here if it can't be built:
         # without it the big ontologies would go to ROBOT whole.
-        runcmd(f"make {make_parameters} {HORNED_SAMPLE_BIN}", 3600)
+        runcmd(f"make {make_parameters} {HORNED_SAMPLE_BUILT}", 3600)
 
     prepare_ontologies(ontologies['ontologies'], ontology_dir, dashboard_dir, make_parameters, config)
     logging.info("Building the dashboard")

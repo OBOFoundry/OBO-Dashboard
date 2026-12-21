@@ -33,5 +33,6 @@ COPY . .
 
 RUN chmod +x obodash
 
-# make build/horned-sample sees this binary and does not need cargo
-COPY --from=horned-sample /src/target/release/horned-sample /tools/build/horned-sample
+# On PATH, outside build/, so `make clean` (obodash --clean) can't remove it.
+# The dashboard uses it instead of building one, so the image needs no cargo.
+COPY --from=horned-sample /src/target/release/horned-sample /usr/local/bin/horned-sample

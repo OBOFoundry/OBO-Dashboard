@@ -73,12 +73,16 @@ recorded in those lists:
 ## Command line
 
 ```sh
-make build/horned-sample          # needs cargo; the Docker image ships the binary
+make build/horned-sample          # needs cargo
 
 build/horned-sample sample chebi-raw.owl chebi-sample.owl --rate 100 --max-new 10000 \
     --state build/ontologies/chebi
 build/horned-sample entities chebi-old.owl build/ontologies/chebi-entities-baseline.txt
 ```
+
+The Docker image installs the binary as `/usr/local/bin/horned-sample`. When
+`horned-sample` is on `PATH`, the dashboard uses it and doesn't build one, so
+the image needs no cargo, and `make clean` doesn't remove it.
 
 It reads RDF/XML, Turtle, N-Triples, OWL/XML and functional syntax. The
 sample is written in the same format as the input. This matters because the
