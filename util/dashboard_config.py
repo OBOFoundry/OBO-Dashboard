@@ -33,6 +33,18 @@ def cli():
                 """)
 def rundashboard(configfile, clean):
     config = DashboardConfig(configfile)
+    environment_variables = config.get_environment_variables()
+    make_parameters = ""
+    for envi in environment_variables:
+        val = environment_variables[envi]
+        logging.info(f"Setting environment variable {envi}={val}")
+        os.environ[envi] = val
+        make_parameters += f"{envi}={val} "
+
+    # Clean first: `make clean` removes dependencies/, which is written below.
+    if clean:
+        runcmd(f"make clean {make_parameters} -B", config.get_dashboard_report_timeout_seconds())
+
     profile = config.get_profile()
     ontologies = config.get_ontologies()
     with open('profile.txt', 'w') as f:
@@ -47,17 +59,6 @@ def rundashboard(configfile, clean):
     ontologies_path = os.path.join(dependencies_path, 'ontologies.yml')
     with open(ontologies_path, 'w') as file:
         yaml.dump(ontologies, file)
-
-    environment_variables = config.get_environment_variables()
-    make_parameters = ""
-    for envi in environment_variables:
-        val = environment_variables[envi]
-        logging.info(f"Setting environment variable {envi}={val}")
-        os.environ[envi] = val
-        make_parameters += f"{envi}={val} "
-
-    if clean:
-        runcmd(f"make clean {make_parameters} -B", config.get_dashboard_report_timeout_seconds())
 
     logging.info("Prepare ontologies")
     build_dir = os.path.join("build")
