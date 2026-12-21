@@ -25,6 +25,9 @@ jobs:
             make build/robot
             chmod +x build/robot
             echo "$PWD/build" >> $GITHUB_PATH
+      - name: Build and test the horned-owl sampler
+        run: |
+            make test-horned-sample build/horned-sample
       - name: Run dashboard
         run:
             python ./util/dashboard_config.py rundashboard -C dashboard-config.yml

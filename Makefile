@@ -46,6 +46,25 @@ build/robot.jar: | build
 build/robot:
 	curl -o $@ -Lk $(ROBOT_SCRIPT)
 
+# --------------------- #
+### HORNED-OWL SAMPLER ###
+# --------------------- #
+
+# Samples very large ontologies before ROBOT runs (see util/horned-sample/README.md).
+# Needs a Rust toolchain (cargo).
+HORNED_SAMPLE_SRC := util/horned-sample/Cargo.toml util/horned-sample/Cargo.lock $(wildcard util/horned-sample/src/*.rs)
+
+HORNED_SAMPLE_CARGO := --release --locked --manifest-path util/horned-sample/Cargo.toml --target-dir build/horned-sample-target
+
+build/horned-sample: $(HORNED_SAMPLE_SRC) | build
+	cargo build $(HORNED_SAMPLE_CARGO)
+	cp build/horned-sample-target/release/horned-sample $@
+
+# Same profile as the build above, so CI compiles horned-owl once.
+.PHONY: test-horned-sample
+test-horned-sample:
+	cargo test $(HORNED_SAMPLE_CARGO)
+
 # ------------------------- #
 ### EXTERNAL DEPENDENCIES ###
 # ------------------------- #

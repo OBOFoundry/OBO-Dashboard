@@ -1,3 +1,11 @@
+# Build the horned-owl sampler (util/horned-sample) as a static binary, so it
+# runs on the ROBOT image whatever its C library.
+FROM rust:1-alpine AS horned-sample
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY util/horned-sample/ .
+RUN cargo build --release --locked
+
 FROM obolibrary/robot:v1.9.8
 
 WORKDIR /tools
@@ -24,3 +32,6 @@ RUN python3 -m pip install -r requirements.txt --break-system-packages
 COPY . .
 
 RUN chmod +x obodash
+
+# make build/horned-sample sees this binary and does not need cargo
+COPY --from=horned-sample /src/target/release/horned-sample /tools/build/horned-sample
