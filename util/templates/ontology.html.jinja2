@@ -25,7 +25,7 @@
                     {%- else %}, plus {{ '{:,}'.format(o.sampled.new) }}
                     {{ 'class or individual' if o.sampled.new == 1 else 'classes and individuals' }} new since the previous release.
                     {%- endif %}
-                    Metrics and report counts describe the sample, not the whole ontology.
+                    Metrics and report counts describe the sample, not the whole ontology. A PASS therefore does not mean the ontology is error free! For a full report, please run ROBOT report on the ontology yourself.
                 </div>
                 {% endif %}
                 <p class="lead" style="margin-top:-15px;"><a href="dashboard.yml">View dashboard results as YAML</a></p>
