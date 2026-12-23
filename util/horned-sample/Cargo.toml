@@ -1,0 +1,16 @@
+[package]
+name = "horned-sample"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic entity-based sampling of OWL ontologies for the OBO Dashboard"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+horned-owl = { version = "7.1", default-features = false }
+curie = "0.1"       # PrefixMapping, as used by horned-owl's readers and writers
+rustc-hash = "2"    # fast hashing for the in-memory sets (sampling itself uses fnv1a)
+
+[profile.release]
+lto = true
+codegen-units = 1

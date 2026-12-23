@@ -46,6 +46,25 @@ build/robot.jar: | build
 build/robot:
 	curl -o $@ -Lk $(ROBOT_SCRIPT)
 
+# --------------------- #
+### HORNED-OWL SAMPLER ###
+# --------------------- #
+
+# Samples very large ontologies before ROBOT runs (see util/horned-sample/README.md).
+# Needs a Rust toolchain (cargo).
+HORNED_SAMPLE_SRC := util/horned-sample/Cargo.toml util/horned-sample/Cargo.lock $(wildcard util/horned-sample/src/*.rs)
+
+HORNED_SAMPLE_CARGO := --release --locked --manifest-path util/horned-sample/Cargo.toml --target-dir build/horned-sample-target
+
+build/horned-sample: $(HORNED_SAMPLE_SRC) | build
+	cargo build $(HORNED_SAMPLE_CARGO)
+	cp build/horned-sample-target/release/horned-sample $@
+
+# Same profile as the build above, so CI compiles horned-owl once.
+.PHONY: test-horned-sample
+test-horned-sample:
+	cargo test $(HORNED_SAMPLE_CARGO)
+
 # ------------------------- #
 ### EXTERNAL DEPENDENCIES ###
 # ------------------------- #
@@ -78,26 +97,6 @@ dashboard/assets/%.svg: | dashboard/assets
 # ------------------- #
 ### DASHBOARD FILES ###
 # ------------------- #
-
-# Large ontologies
-# BIG_ONTS := bto chebi dron gaz ncbitaxon ncit pr uberon
-
-# All remaining ontologies
-# SMALL_ONTS := $(filter-out $(BIG_ONTS), $(ONTS))
-
-# Regular size ontologies for which we can build base files
-# BASE_FILES := $(foreach O, $(SMALL_ONTS), build/ontologies/$(O).owl)
-#.PRECIOUS: $(BASE_FILES)
-#$(BASE_FILES): util/get_base_ns.py dependencies/obo_context.jsonld | build/ontologies build/robot.jar
-#	$(eval BASE_NS := $(shell python3 $^ $(basename $(notdir $@))))
-#	$(ROBOT) merge --input-iri http://purl.obolibrary.org/obo/$(notdir $@) \
-#	 remove --base-iri $(BASE_NS) --axioms external -p false --output $@ || touch $@
-
-# Large ontologies that we cannot load into memory to build base file
-#FULL_FILES := $(foreach O, $(filter-out $(SMALL_ONTS), $(ONTS)), build/ontologies/$(O).owl)
-#.PRECIOUS: $(FULL_FILES)
-#$(FULL_FILES): | build/ontologies
-#	curl -Lk -o $@ http://purl.obolibrary.org/obo/$(notdir $@) || touch $@
 
 # dashboard.py has several dependencies, and generates four files,
 .PRECIOUS: dashboard/%/dashboard.yml dashboard/%/robot_report.tsv dashboard/%/fp3.tsv dashboard/%/fp7.tsv

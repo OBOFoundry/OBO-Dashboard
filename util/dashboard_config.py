@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
 
-import json
 import logging
 import os
 
 import click
-import requests
 import yaml
 from lib import (DashboardConfig, compute_percentage_reused_entities,
                  create_dashboard_qc_badge, create_dashboard_score_badge,
-                 download_file, get_base_prefixes, get_hours_since, load_yaml,
-                 robot_prepare_ontology, round_float, runcmd, save_yaml,
-                 sha256sum)
+                 HORNED_SAMPLE_BIN, HORNED_SAMPLE_BUILT, download_file, get_base_prefixes, get_hours_since,
+                 horned_sample_ontology, load_yaml, robot_prepare_ontology,
+                 round_float, runcmd, save_yaml, sha256sum)
 
 logging.basicConfig(level=logging.INFO)
+
 
 @click.group()
 def cli():
@@ -34,6 +33,18 @@ def cli():
                 """)
 def rundashboard(configfile, clean):
     config = DashboardConfig(configfile)
+    environment_variables = config.get_environment_variables()
+    make_parameters = ""
+    for envi in environment_variables:
+        val = environment_variables[envi]
+        logging.info(f"Setting environment variable {envi}={val}")
+        os.environ[envi] = val
+        make_parameters += f"{envi}={val} "
+
+    # Clean first: `make clean` removes dependencies/, which is written below.
+    if clean:
+        runcmd(f"make clean {make_parameters} -B", config.get_dashboard_report_timeout_seconds())
+
     profile = config.get_profile()
     ontologies = config.get_ontologies()
     with open('profile.txt', 'w') as f:
@@ -49,17 +60,6 @@ def rundashboard(configfile, clean):
     with open(ontologies_path, 'w') as file:
         yaml.dump(ontologies, file)
 
-    environment_variables = config.get_environment_variables()
-    make_parameters = ""
-    for envi in environment_variables:
-        val = environment_variables[envi]
-        logging.info(f"Setting environment variable {envi}={val}")
-        os.environ[envi] = val
-        make_parameters += f"{envi}={val} "
-
-    if clean:
-        runcmd(f"make clean {make_parameters} -B", config.get_dashboard_report_timeout_seconds())
-
     logging.info("Prepare ontologies")
     build_dir = os.path.join("build")
     ontology_dir = os.path.join(build_dir, "ontologies")
@@ -71,6 +71,12 @@ def rundashboard(configfile, clean):
         os.mkdir(ontology_dir)
     if not os.path.isdir(dashboard_dir):
         os.mkdir(dashboard_dir)
+
+    if HORNED_SAMPLE_BIN == HORNED_SAMPLE_BUILT and \
+            any(config.should_sample_ontology(o) for o in ontologies['ontologies']):
+        # Build the sampler once, up front, and fail here if it can't be built:
+        # without it the big ontologies would go to ROBOT whole.
+        runcmd(f"make {make_parameters} {HORNED_SAMPLE_BUILT}", 3600)
 
     prepare_ontologies(ontologies['ontologies'], ontology_dir, dashboard_dir, make_parameters, config)
     logging.info("Building the dashboard")
@@ -117,6 +123,20 @@ def compute_external_impact(number_uses):
 
 
 
+def sampling_settings_changed(config, oid, ont_results) -> bool:
+    """Whether the ontology's sampling settings differ from those its last
+    sample was made with, including being added to or removed from the
+    sampling list. A failed attempt counts as a sample made with those
+    settings, so an unchanged ontology isn't sampled again on every run."""
+    last_sample = ont_results.get('sampled')
+    if not config.should_sample_ontology(oid):
+        return bool(last_sample)
+    if not last_sample:
+        return True
+    return (last_sample.get('rate_per_mille') != config.get_sampling_rate_per_mille()
+            or last_sample.get('max_new') != config.get_sampling_max_new())
+
+
 def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters, config):
     ontologies_results = {}
 
@@ -147,7 +167,8 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                 create_dashboard_score_badge("lightgrey", "NA", ont_dashboard_dir)
                 continue
 
-            if not ont_results.get("changed") and config.is_skip_existing():
+            if not ont_results.get("changed") and config.is_skip_existing() \
+                    and not sampling_settings_changed(config, o, ont_results):
                 ontologies_results[o] = ont_results
                 logging.warning(
                     f"Config is set to skipping, and {ont_results_path} exists, so dashboard HTML generation is entirely skipped for {o}")
@@ -237,9 +258,13 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
 
 
         # If the files was previously processed, but there was a failure, we get rid of the error message
-        # to try again. I cant think of a way that could happen, just playing it safe.
+        # to try again. A failure while preparing the base file leaves an outdated one in place (from an
+        # earlier release, or made with other sampling settings), so prepare it again even if the
+        # ontology file is unchanged.
         if ont_results.get('sha256_hash'):
-            ont_results.pop('failure', None)
+            if ont_results.pop('failure', None) in ('not_an_ontology', 'failed_robot_base'):
+                logging.info(f"Preparing {o} failed last run, so preparing it again.")
+                ont_results['changed'] = True
         else:
             logging.exception(f'No hashcode for {ont_path}, aborting.')
             ont_results['failure'] = 'no_sha256_hash'
@@ -251,7 +276,14 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
         ont_results['base_generated'] = make_base
         ont_results['mirror_from'] = ourl
 
-        # Only if the downloaded file changed, run the rest of the code.
+        # New sampling settings change the base file, the results and the page
+        # as much as a new release does.
+        if sampling_settings_changed(config, o, ont_results):
+            logging.info(f"Sampling settings for {o} differ from its last sample.")
+            ont_results['changed'] = True
+
+        # Only if the downloaded file or the sampling settings changed, or preparing it failed last run,
+        # run the rest of the code.
         if ont_results['changed'] == True or not os.path.isfile(ont_metrics_path) or not os.path.isfile(ont_base_path):
 
             logging.info(f"Verifyig downloaded file...")
@@ -272,10 +304,29 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                 create_dashboard_score_badge("lightgrey", "NA", ont_dashboard_dir)
                 continue
 
+            # Very large ontologies: run ROBOT on a deterministic sample instead.
+            prepare_input = ont_path
+            sampled = None
+            last_sample = ont_results.pop('sampled', None)
+            if config.should_sample_ontology(o):
+                sample_path = os.path.join(ontology_dir, f"{o}-sample.owl")
+                try:
+                    sampled = horned_sample_ontology(
+                        o, ont_path, sample_path, ontology_dir,
+                        config.get_sampling_rate_per_mille(), config.get_sampling_max_new(),
+                        previous_version=ont_results.get('version'), last_sample=last_sample)
+                    prepare_input = sample_path
+                except Exception:
+                    logging.exception(f'Failed to sample {o}, using the full ontology.')
+                    # Recorded so the next run tries again only for a new release or new settings.
+                    sampled = {'failed': True,
+                               'rate_per_mille': config.get_sampling_rate_per_mille(),
+                               'max_new': config.get_sampling_max_new()}
+
             logging.info(f"Creating basefile for {o}...")
 
             try:
-                robot_prepare_ontology(ont_path, ont_base_path, ont_metrics_path, base_namespaces, make_base=make_base, robot_prefixes=config.get_robot_additional_prefixes(), robot_opts=config.get_robot_opts())
+                robot_prepare_ontology(prepare_input, ont_base_path, ont_metrics_path, base_namespaces, make_base=make_base, robot_prefixes=config.get_robot_additional_prefixes(), robot_opts=config.get_robot_opts())
             except Exception:
                 logging.exception(f'Failed to compute base file for {o}.')
                 ont_results['failure'] = 'failed_robot_base'
@@ -283,6 +334,9 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                 create_dashboard_qc_badge("red", "Failed to compute base", ont_dashboard_dir)
                 create_dashboard_score_badge("lightgrey", "NA", ont_dashboard_dir)
                 continue
+            # Recorded only once the base file made from the sample (or the full file) is in place.
+            if sampled:
+                ont_results['sampled'] = sampled
 
 
 

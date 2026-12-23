@@ -2,11 +2,13 @@
 
 import datetime
 import json
-import os
-import py4j
-import sys
-import yaml
 import logging
+import os
+import sys
+
+import py4j
+import yaml
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), os.path.pardir)))
 
 import dash_utils
@@ -28,9 +30,11 @@ import report_utils
 logging.basicConfig(level=logging.INFO)
 
 from argparse import ArgumentParser, FileType
+
+from lib import (DashboardConfig, compute_dashboard_score_alt1,
+                 compute_obo_score, create_dashboard_qc_badge,
+                 create_dashboard_score_badge, round_float)
 from py4j.java_gateway import JavaGateway
-from lib import round_float, compute_dashboard_score_alt1, compute_obo_score, DashboardConfig, \
-    create_dashboard_score_badge, create_dashboard_qc_badge
 
 
 def run():
@@ -102,15 +106,19 @@ def run():
         # IOHelper for working with ontologies
         io_helper = robot_gateway.IOHelper()
 
-        # Handle ontology file
-        big = namespace in BIG_ONTS
-
         # Load dashboard data if exists
         dashboard_yml = os.path.join(ontology_dir, "dashboard.yml")
         data_yml = dict()
         if os.path.isfile(dashboard_yml):
             with open(dashboard_yml, 'r') as f:
                 data_yml = yaml.load(f, Loader=yaml.SafeLoader)
+
+        # Ontologies listed under `sampling` in the config are too large to load
+        # whole. Normally ROBOT ran on a sample of them ('sampled' is set) and the
+        # file here is small. If sampling failed, use big mode, which does not
+        # load the file.
+        sampled = data_yml.get('sampled') or {}
+        big = config.should_sample_ontology(namespace) and (not sampled or sampled.get('failed'))
 
         if 'changed' not in data_yml or 'results' not in data_yml or data_yml['changed'] == True:
             print("Analysis has to be updated, running.")
@@ -407,10 +415,8 @@ def run():
 
     sys.exit(0)
 
-BIG_ONTS = []
-#BIG_ONTS = ['bto', 'chebi', 'dron', 'gaz', 'ncbitaxon', 'ncit', 'pr', 'uberon']
-OBO = 'http://purl.obolibrary.org/obo'
 
+OBO = 'http://purl.obolibrary.org/obo'
 PRINCIPLE_MAP = {
     1: 'FP01 Open',
     2: 'FP02 Common Format',
