@@ -386,6 +386,7 @@ fn sample(a: Args) -> Result<(), Error> {
         Some(prefix) => choose_baseline(prefix, version.as_deref())?,
         None => (None, "none: no --state given".into()),
     };
+    let baseline_version = baseline_path.as_deref().and_then(list_version).flatten();
     let baseline = baseline_path.as_deref().map(read_entities).transpose()?;
 
     // 1. Pick entities: the hash sample, plus what is new since the baseline
@@ -478,6 +479,7 @@ fn sample(a: Args) -> Result<(), Error> {
             ("stubs", Json::Num(Some(stub_count))),
             ("baseline_used", Json::Bool(baseline_path.is_some())),
             ("baseline_source", Json::Str(Some(&baseline_source))),
+            ("baseline_version", Json::Str(baseline_version.as_deref())),
             ("axioms_in", Json::Num(Some(axioms_in))),
             ("axioms_out", Json::Num(Some(axioms_out))),
         ])

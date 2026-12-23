@@ -126,7 +126,8 @@ def compute_external_impact(number_uses):
 def sampling_settings_changed(config, oid, ont_results) -> bool:
     """Whether the ontology's sampling settings differ from those its last
     sample was made with, including being added to or removed from the
-    sampling list. Also true when the last attempt to sample it failed."""
+    sampling list. A failed attempt counts as a sample made with those
+    settings, so an unchanged ontology isn't sampled again on every run."""
     last_sample = ont_results.get('sampled')
     if not config.should_sample_ontology(oid):
         return bool(last_sample)
@@ -306,17 +307,21 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
             # Very large ontologies: run ROBOT on a deterministic sample instead.
             prepare_input = ont_path
             sampled = None
-            ont_results.pop('sampled', None)
+            last_sample = ont_results.pop('sampled', None)
             if config.should_sample_ontology(o):
                 sample_path = os.path.join(ontology_dir, f"{o}-sample.owl")
                 try:
                     sampled = horned_sample_ontology(
                         o, ont_path, sample_path, ontology_dir,
                         config.get_sampling_rate_per_mille(), config.get_sampling_max_new(),
-                        previous_version=ont_results.get('version'))
+                        previous_version=ont_results.get('version'), last_sample=last_sample)
                     prepare_input = sample_path
                 except Exception:
                     logging.exception(f'Failed to sample {o}, using the full ontology.')
+                    # Recorded so the next run tries again only for a new release or new settings.
+                    sampled = {'failed': True,
+                               'rate_per_mille': config.get_sampling_rate_per_mille(),
+                               'max_new': config.get_sampling_max_new()}
 
             logging.info(f"Creating basefile for {o}...")
 
@@ -329,7 +334,7 @@ def prepare_ontologies(ontologies, ontology_dir, dashboard_dir, make_parameters,
                 create_dashboard_qc_badge("red", "Failed to compute base", ont_dashboard_dir)
                 create_dashboard_score_badge("lightgrey", "NA", ont_dashboard_dir)
                 continue
-            # Recorded only once the base file made from the sample is in place.
+            # Recorded only once the base file made from the sample (or the full file) is in place.
             if sampled:
                 ont_results['sampled'] = sampled
 

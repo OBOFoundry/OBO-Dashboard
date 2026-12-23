@@ -21,7 +21,8 @@ A sampled ontology's page says so, and its `dashboard.yml` has a `sampled`
 entry. The metrics and report counts on that page describe the sample, not
 the whole ontology. If sampling a listed ontology fails, ROBOT gets the full
 file, and `dashboard.py` checks it in "big mode", which does not load it into
-memory.
+memory. The failure is recorded as `sampled: {failed: true, ...}`, so the
+ontology is sampled again only for a new release or new sampling settings.
 
 ## What goes into the sample
 
@@ -64,9 +65,11 @@ recorded in those lists:
 - **Same version IRI as last run:** compare with the same baseline again.
 - **New version IRI:** last run's list becomes the baseline.
 - **No saved lists (e.g. a fresh CI runner):** `horned_sample_ontology` in
-  `util/lib.py` first downloads the previous release from the version IRI
-  recorded in `dashboard/{id}/dashboard.yml` (its `.gz` when there is one) and
-  lists its entities.
+  `util/lib.py` first downloads the previous release (its `.gz` when there is
+  one) and lists its entities. For a new release, that is the version IRI
+  recorded in `dashboard/{id}/dashboard.yml`. For a release sampled before,
+  it is the `baseline_version` recorded in the `sampled` entry there, so every
+  run of a release compares with the same baseline.
 - **No version IRI, or the previous release can't be downloaded:** hash
   sample only.
 

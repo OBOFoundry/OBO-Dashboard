@@ -117,7 +117,8 @@ def run():
         # whole. Normally ROBOT ran on a sample of them ('sampled' is set) and the
         # file here is small. If sampling failed, use big mode, which does not
         # load the file.
-        big = config.should_sample_ontology(namespace) and not data_yml.get('sampled')
+        sampled = data_yml.get('sampled') or {}
+        big = config.should_sample_ontology(namespace) and (not sampled or sampled.get('failed'))
 
         if 'changed' not in data_yml or 'results' not in data_yml or data_yml['changed'] == True:
             print("Analysis has to be updated, running.")

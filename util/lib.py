@@ -768,7 +768,8 @@ def fetch_release_entities(version_iri: str, out_path: str, timeout: int = 3600)
 
 def horned_sample_ontology(oid: str, raw_path: str, sample_path: str, state_dir: str,
                            rate_per_mille: int, max_new: int,
-                           previous_version: Optional[str] = None, timeout: int = 3600) -> dict:
+                           previous_version: Optional[str] = None,
+                           last_sample: Optional[dict] = None, timeout: int = 3600) -> dict:
     """Write a deterministic sample of `raw_path` to `sample_path`, in the same format.
 
     About `rate_per_mille`/1000 of the classes and individuals are kept, chosen
@@ -779,18 +780,28 @@ def horned_sample_ontology(oid: str, raw_path: str, sample_path: str, state_dir:
     release (see util/horned-sample/README.md).
 
     When neither list exists (e.g. a fresh CI runner), the previous release is
-    downloaded from `previous_version` (the version IRI the dashboard recorded
-    last time) to rebuild the baseline.
+    downloaded to rebuild the baseline. That is `previous_version` (the version
+    IRI the dashboard recorded last time) for a new release. For a release
+    already processed, `previous_version` is this release, so the baseline
+    recorded in `last_sample` (the `sampled` entry of the last run) is used.
 
     Returns the sampler's JSON summary.
     """
     state = os.path.join(state_dir, oid)
     baseline_list = f"{state}-entities-baseline.txt"
-    if previous_version and previous_version.startswith(("http://", "https://")) \
-            and not os.path.exists(f"{state}-entities.txt") and not os.path.exists(baseline_list):
+    if not os.path.exists(f"{state}-entities.txt") and not os.path.exists(baseline_list):
         current_version = get_version_iri_from_header(raw_path)
-        if current_version and current_version != previous_version:
-            fetch_release_entities(previous_version, baseline_list, timeout)
+        last_sample = last_sample or {}
+        if not current_version:
+            release = None
+        elif previous_version != current_version:
+            release = previous_version
+        elif last_sample.get('version') == current_version:
+            release = last_sample.get('baseline_version')
+        else:
+            release = None
+        if release and release != current_version and release.startswith(("http://", "https://")):
+            fetch_release_entities(release, baseline_list, timeout)
 
     cmd = [HORNED_SAMPLE_BIN, "sample", raw_path, sample_path, "--rate", str(rate_per_mille),
            "--max-new", str(max_new), "--state", state]
